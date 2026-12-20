@@ -82,9 +82,12 @@ export async function route(from, to) {
 
 // ---------- Sitios para comer (OpenStreetMap / Overpass) ----------
 
+const FOOD = 'restaurant|fast_food|cafe';
+
+// Servidores Overpass (todos admiten peticiones desde el navegador). Se prueban en orden.
 const OVERPASS = [
+  'https://overpass.openstreetmap.fr/api/interpreter',
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
 
@@ -92,7 +95,9 @@ async function overpass(query) {
   let lastErr;
   for (const url of OVERPASS) {
     try {
-      return await fetchJson(url, { method: 'POST', body: new URLSearchParams({ data: query }) }, 40000);
+      const data = await fetchJson(url, { method: 'POST', body: new URLSearchParams({ data: query }) }, 20000);
+      if (data && Array.isArray(data.elements)) return data;
+      throw new Error('respuesta no válida');
     } catch (e) {
       lastErr = e;
     }
@@ -100,27 +105,24 @@ async function overpass(query) {
   throw lastErr;
 }
 
-const FOOD = 'restaurant|fast_food|cafe';
-
 /**
- * Busca sitios para comer:
- *  - alrededor de cada gasolinera con GLP de la ruta (radio `stationRadius`),
- *  - y áreas de servicio / restaurantes junto a la propia ruta (radio `routeRadius`).
+ * Busca sitios para comer y áreas de servicio en un tramo de la ruta (de fromM a toM metros).
+ * La consulta se hace con cajas pequeñas de ~10 km a lo largo del tramo (mucho más ligera que
+ * buscar alrededor de toda la ruta); después se filtran por distancia real a la ruta en el móvil.
  */
-export async function findFood(routePrepared, stations, { stationRadius = 800, routeRadius = 300 } = {}) {
-  const parts = [];
-  for (const s of stations.slice(0, 60)) {
-    parts.push(`nwr(around:${stationRadius},${s.lat},${s.lon})["amenity"~"^(${FOOD})$"];`);
+export async function findFood(routePrepared, fromM, toM, radiusM = 1000) {
+  const pts = samplePoints(routePrepared, 1000).filter((_, i) => i * 1000 >= fromM - 1000 && i * 1000 <= toM + 1000);
+  if (pts.length < 2) return [];
+  const padLat = radiusM / 111000;
+  const boxes = [];
+  for (let i = 0; i < pts.length - 1; i += 10) {
+    const seg = pts.slice(i, i + 11);
+    const la = seg.map((p) => p[0]), lo = seg.map((p) => p[1]);
+    const padLon = padLat / Math.cos((la[0] * Math.PI) / 180);
+    boxes.push([Math.min(...la) - padLat, Math.min(...lo) - padLon, Math.max(...la) + padLat, Math.max(...lo) + padLon].map((x) => x.toFixed(4)).join(','));
   }
-  // Polilínea muestreada: Overpass admite "around" sobre una línea de puntos.
-  const pts = samplePoints(routePrepared, 2000).map(([la, lo]) => `${la.toFixed(5)},${lo.toFixed(5)}`);
-  // Se divide en tramos para no superar el tamaño de consulta.
-  for (let i = 0; i < pts.length; i += 150) {
-    const chunk = pts.slice(Math.max(0, i - 1), i + 150).join(',');
-    parts.push(`nwr(around:${routeRadius},${chunk})["highway"="services"];`);
-    parts.push(`nwr(around:${routeRadius},${chunk})["amenity"="restaurant"];`);
-  }
-  const q = `[out:json][timeout:35];(${parts.join('')});out center tags 600;`;
+  const parts = boxes.map((b) => `nwr["amenity"~"^(${FOOD})$"](${b});nwr["highway"="services"](${b});`);
+  const q = `[out:json][timeout:20];(${parts.join('')});out tags center 2500;`;
   const data = await overpass(q);
   const seen = new Set();
   const out = [];

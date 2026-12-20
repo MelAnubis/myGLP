@@ -1,5 +1,5 @@
 // Service worker: la app funciona sin conexión (interfaz + últimos precios guardados).
-const VERSION = 'myglp-v1';
+const VERSION = 'myglp-v2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/geo.js', 'js/services.js', 'js/stations.js', 'js/stations-parse.js',

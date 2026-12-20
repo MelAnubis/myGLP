@@ -6,15 +6,17 @@ App web para el móvil que, como Google Maps, calcula una ruta en coche y ademá
 - **Sitios para comer** cerca de la ruta (restaurantes, cafeterías, áreas de servicio de OpenStreetMap), destacando con ★ los recomendados y los que tienen **GLP al lado**.
 - Botón **«Abrir en Google Maps»** con las paradas elegidas ya añadidas, para navegar con voz.
 
+Las búsquedas parten de **tu posición (GPS)** y cubren los **próximos 100 km de ruta**; el tramo se actualiza solo cada 25 km recorridos. Con «Toda la ruta» puedes ver también todas las gasolineras con GLP del trayecto.
+
 Se instala en el móvil como una app (PWA), sin tiendas de aplicaciones y sin coste.
 
 ## Uso
 
 1. Escribe el origen (o toca el icono de ubicación) y el destino.
 2. Elige a qué distancia máxima de la ruta buscar gasolineras (1, 2, 5 o 10 km).
-3. Pulsa **Calcular ruta**. Si hay rutas alternativas, aparecen como botones arriba de la lista.
+3. Pulsa **Calcular ruta** (y permite el acceso a tu ubicación). Si hay rutas alternativas, aparecen como botones arriba de la lista. El tramo de los próximos 100 km se resalta en amarillo; «⟳ Mi posición» lo recalcula al momento.
 4. En la lista **GLP** verás cada gasolinera con su punto kilométrico del viaje y su precio. «Orden» alterna entre orden de ruta y precio.
-5. En **Comer**, los ★ son los sitios mejor puntuados en cada tramo de ~50 km. «Ver reseñas» abre el sitio en Google Maps para consultar sus valoraciones.
+5. En **Comer**, los ★ son los sitios mejor puntuados en cada tramo de ~25 km. «Ver reseñas» abre el sitio en Google Maps para consultar sus valoraciones.
 6. Toca **+** en las gasolineras o restaurantes donde quieras parar y después **Abrir en Google Maps**.
 
 ## Publicarla (GitHub Pages)
@@ -32,17 +34,15 @@ Se instala en el móvil como una app (PWA), sin tiendas de aplicaciones y sin co
 
 | Dato | Fuente | Notas |
 |---|---|---|
-| Precios del GLP | Servicio REST de precios de carburantes del Ministerio (MITECO) | Se descargan en el móvil y se guardan 1 hora. Si fallan, se prueban dos proxies públicos y después la copia `data/glp.json`. |
+| Precios del GLP | Geoportal de Gasolineras del Ministerio (MITECO) | Una acción de GitHub los guarda cada 3 horas en `data/glp.json`, que la app lee de su propia web. Sin conexión se usa la última copia del móvil. |
 | Rutas | OSRM (servidor público de demostración) | Gratuito, sin clave. |
 | Direcciones | Photon y Nominatim (OpenStreetMap) | Gratuito, sin clave. |
-| Comida | Overpass (OpenStreetMap) | OpenStreetMap no tiene valoraciones: la ★ es una puntuación orientativa (tipo de local, cocina, horario, web, cercanía a GLP). |
+| Comida | Overpass (OpenStreetMap), solo los próximos 100 km | OpenStreetMap no tiene valoraciones: la ★ es una puntuación orientativa (tipo de local, cocina, horario, web, cercanía a GLP). |
 | Mapa | Teselas de OpenStreetMap | Las zonas ya vistas quedan guardadas para usarlas sin cobertura. |
 
 ### Copia automática de precios
 
-La acción `.github/workflows/update-glp.yml` descarga los precios tres veces al día y guarda solo las gasolineras con GLP en `data/glp.json` (unos cientos de KB), que la app usa si el servicio del Ministerio no responde. Las acciones programadas solo se ejecutan desde la rama principal; también puede lanzarse a mano en **Actions → Actualizar precios GLP → Run workflow**.
-
-> El servicio del Ministerio a veces rechaza conexiones desde fuera de España (los servidores de GitHub están en EE. UU.). Si la acción falla por eso, la app sigue funcionando descargando los precios directamente desde el móvil.
+El navegador no puede pedir los precios directamente al Ministerio (sus servicios rechazan peticiones desde otras webs), así que la acción `.github/workflows/update-glp.yml` los descarga del Geoportal cada 3 horas y guarda solo las gasolineras con GLP en `data/glp.json` (~200 KB). Las acciones programadas se ejecutan desde la rama principal del repositorio; también puede lanzarse a mano en **Actions → Actualizar precios GLP → Run workflow**.
 
 ## Desarrollo
 

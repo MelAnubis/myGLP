@@ -3,6 +3,52 @@
 
 import { parseSpanishNumber } from './geo.js';
 
+export const GEOPORTAL_URL = 'https://geoportalgasolineras.es/geoportal/rest/busquedaEstaciones';
+export const GLP_PRODUCT_ID = 17; // «Gases licuados del petróleo (GLP)» en el Geoportal
+
+/** Cuerpo de la consulta al Geoportal para todas las gasolineras con GLP de España. */
+export const geoportalQuery = () => ({
+  tipoEstacion: 'EESS', idProvincia: null, idMunicipio: null, idProducto: GLP_PRODUCT_ID, rotulo: '',
+  eessEconomicas: false, conPlanesDescuento: false, horarioInicial: '', horarioFinal: '', calle: '',
+  numero: '', codPostal: '', tipoVenta: null, tipoServicio: null, idOperador: null, nombrePlan: '',
+  idTipoDestinatario: null,
+});
+
+/** Convierte la respuesta del Geoportal ({ estaciones: [{ precio, estacion: {...} }] }). */
+export function parseGeoportalResponse(json) {
+  const list = json && json.estaciones;
+  if (!Array.isArray(list) || list.length === 0) throw new Error('Respuesta del Geoportal sin estaciones');
+  let latest = '';
+  const stations = [];
+  for (const it of list) {
+    const e = it.estacion || {};
+    const price = Number(it.precio);
+    const lat = Number(e.coordenadaY_dec), lon = Number(e.coordenadaX_dec);
+    if (!(price > 0) || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const date = e.fechaPvp ? `${e.fechaPvp} ${e.horaPvp || ''}`.trim() : '';
+    if (date && toSortable(date) > toSortable(latest)) latest = date;
+    stations.push({
+      id: String(e.id ?? `${lat},${lon}`),
+      brand: (e.rotulo || '').trim(),
+      address: (e.direccion || '').trim(),
+      town: (e.localidad || e.municipio || '').trim(),
+      province: (e.provincia || '').trim(),
+      hours: (e.horario || '').trim(),
+      lat: Math.round(lat * 1e6) / 1e6,
+      lon: Math.round(lon * 1e6) / 1e6,
+      price,
+      priceDate: e.fechaPvp || '',
+    });
+  }
+  return { updated: latest, stations };
+}
+
+// "20/12/2026 16:00" → "2026-12-20 16:00" para comparar fechas como texto.
+function toSortable(s) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})\s*(.*)$/.exec(s || '');
+  return m ? `${m[3]}-${m[2]}-${m[1]} ${m[4]}` : '';
+}
+
 export const MINISTRY_URL =
   'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/';
 

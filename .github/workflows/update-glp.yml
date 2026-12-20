@@ -2,7 +2,7 @@ name: Actualizar precios GLP
 
 on:
   schedule:
-    - cron: '17 5,11,17 * * *' # tres veces al día (UTC)
+    - cron: '23 */3 * * *' # cada 3 horas
   workflow_dispatch:
 
 permissions:

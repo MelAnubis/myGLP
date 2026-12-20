@@ -28,7 +28,16 @@ const state = {
   tab: 'glp',
   sort: 'route',
   foodRequest: 0,
+  allRouteStations: [], // todas las gasolineras con GLP de la ruta
+  windowFrom: 0, // metros de ruta donde empieza el tramo (tu posición)
+  onRoute: false, // si la posición GPS está sobre la ruta
+  scope: 'window', // 'window' = próximos 100 km · 'all' = toda la ruta
+  myPos: null,
+  watchId: null,
 };
+
+const WINDOW_M = 100000; // alcance de las búsquedas desde tu posición
+const REFRESH_M = 25000; // al avanzar esta distancia se actualiza el tramo automáticamente
 
 // ---------- Mapa ----------
 
@@ -41,6 +50,8 @@ L.control.zoom({ position: 'bottomright' }).addTo(map);
 
 const layers = {
   routes: L.layerGroup().addTo(map),
+  window: L.layerGroup().addTo(map),
+  me: L.layerGroup().addTo(map),
   endpoints: L.layerGroup().addTo(map),
   glp: L.layerGroup().addTo(map),
   food: L.layerGroup().addTo(map),
@@ -193,7 +204,13 @@ $('#route-form').addEventListener('submit', async (e) => {
     collapseSearch(true);
     $('#sheet').hidden = false;
     drawRoutes();
+    state.prepared = null;
+    status('Buscando tu posición…', { sticky: true });
+    await updatePosition();
+    status('');
     applyRoute();
+    fitWindow();
+    startWatch();
   } catch (err) {
     status(err.message || String(err), { error: true });
   } finally {
@@ -218,9 +235,10 @@ function drawRoutes() {
   ep(state.to, 'to').addTo(layers.endpoints);
   const wide = window.innerWidth >= 760;
   map.fitBounds(main.getBounds(), wide
-    ? { paddingTopLeft: [410, 30], paddingBottomRight: [30, 30] }
-    : { paddingTopLeft: [20, 80], paddingBottomRight: [20, sheetHeight() + 20] });
+    ? { paddingTopLeft: [410, 30], paddingBottomRight: [30, 30], animate: false }
+    : { paddingTopLeft: [20, 80], paddingBottomRight: [20, sheetHeight() + 20], animate: false });
 
+  $('#routes').hidden = state.routes.length < 2;
   $('#routes').innerHTML = state.routes
     .map((r, i) => `<button class="chip ${i === state.routeIdx ? 'active' : ''}" data-i="${i}">${fmtDur(r.duration)} · ${fmtKm(r.distance)}</button>`)
     .join('');
@@ -246,17 +264,131 @@ function sheetHeight() {
 
 // ---------- Gasolineras ----------
 
-function applyRoute() {
-  const r = state.routes[state.routeIdx];
-  state.prepared = prepareRoute(r.line, 25);
-  const maxM = +$('#maxdist').value * 1000;
-  const all = state.stationsData?.stations || [];
-  state.routeStations = itemsNearRoute(state.prepared, all, maxM);
-  state.food = [];
-  $('#sheet').hidden = false;
+// ---------- Tu posición y el tramo de 100 km ----------
+
+function getPosition(timeout = 10000) {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve([p.coords.latitude, p.coords.longitude]),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout, maximumAge: 30000 },
+    );
+  });
+}
+
+/** Sitúa tu posición sobre la ruta: el tramo empieza donde estás (o en el origen si no estás en ella). */
+function placeOnRoute(pos) {
+  state.myPos = pos;
+  layers.me.clearLayers();
+  if (pos) L.circleMarker(pos, { radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(layers.me);
+  if (!state.prepared) return;
+  const pr = pos ? projectOnRoute(state.prepared, pos) : null;
+  state.onRoute = !!pr && pr.distance < 10000;
+  state.windowFrom = state.onRoute ? pr.along : 0;
+}
+
+async function updatePosition() {
+  if (!state.prepared) state.prepared = prepareRoute(state.routes[state.routeIdx].line, 25);
+  placeOnRoute(await getPosition());
+}
+
+function startWatch() {
+  if (!navigator.geolocation || state.watchId != null) return;
+  state.watchId = navigator.geolocation.watchPosition(
+    (p) => {
+      if (!state.prepared) return;
+      const pos = [p.coords.latitude, p.coords.longitude];
+      const prevFrom = state.windowFrom, prevOn = state.onRoute;
+      placeOnRoute(pos);
+      const advanced = state.onRoute && (!prevOn || state.windowFrom - prevFrom >= REFRESH_M);
+      if (advanced) {
+        filterStations();
+        if ($('#showfood').checked) loadFood();
+        status('Tramo actualizado desde tu posición');
+      } else {
+        // Se mantiene el tramo hasta avanzar lo suficiente (solo se mueve el punto azul).
+        state.windowFrom = prevFrom;
+        state.onRoute = prevOn;
+      }
+    },
+    () => {},
+    { enableHighAccuracy: true, maximumAge: 30000, timeout: 60000 },
+  );
+}
+
+const inWindow = (it) => it.along >= state.windowFrom - 1000 && it.along <= state.windowFrom + WINDOW_M;
+
+function drawWindow() {
+  layers.window.clearLayers();
+  if (state.scope !== 'window' || !state.prepared) return;
+  const { pts, cum } = state.prepared;
+  const seg = pts.filter((_, i) => cum[i] >= state.windowFrom && cum[i] <= state.windowFrom + WINDOW_M);
+  if (seg.length > 1) L.polyline(seg, { color: '#ffb300', weight: 12, opacity: 0.5, interactive: false }).addTo(layers.window);
+}
+
+/** Encaja el mapa en el tramo que tienes por delante (solo si estás sobre la ruta). */
+function fitWindow() {
+  if (!state.onRoute || state.scope !== 'window') return;
+  const { pts, cum } = state.prepared;
+  const seg = pts.filter((_, i) => cum[i] >= state.windowFrom && cum[i] <= state.windowFrom + WINDOW_M);
+  if (seg.length < 2) return;
+  const wide = window.innerWidth >= 760;
+  map.fitBounds(L.latLngBounds(seg), wide
+    ? { paddingTopLeft: [410, 30], paddingBottomRight: [30, 30], animate: false }
+    : { paddingTopLeft: [20, 80], paddingBottomRight: [20, sheetHeight() + 20], animate: false });
+}
+
+function renderWindowBar() {
+  const a = Math.round(state.windowFrom / 1000), total = state.routes[state.routeIdx].distance;
+  const b = Math.round(Math.min(state.windowFrom + WINDOW_M, total) / 1000);
+  const where = state.onRoute ? 'desde tu posición' : state.myPos ? 'desde el origen (no estás en la ruta)' : 'desde el origen (sin GPS)';
+  $('#window').innerHTML = `
+    <button type="button" class="chip ${state.scope === 'window' ? 'active' : ''}" data-scope="window">Próximos 100 km</button>
+    <button type="button" class="chip ${state.scope === 'all' ? 'active' : ''}" data-scope="all">Toda la ruta</button>
+    <button type="button" class="chip refresh" id="refresh-pos" title="Actualizar desde mi posición">⟳ Mi posición</button>
+    <span class="window-info"><b>${fmtKm(total)} · ${fmtDur(state.routes[state.routeIdx].duration)}</b> · ${state.scope === 'window' ? `km ${a}–${b} ${where}` : 'GLP de toda la ruta · comida de los próximos 100 km'}</span>`;
+}
+
+$('#window').addEventListener('click', async (e) => {
+  const chip = e.target.closest('[data-scope]');
+  if (chip) {
+    if (state.scope === chip.dataset.scope) return;
+    state.scope = chip.dataset.scope;
+    filterStations();
+    return;
+  }
+  if (e.target.closest('#refresh-pos')) {
+    status('Buscando tu posición…', { sticky: true });
+    await updatePosition();
+    status(state.onRoute ? 'Tramo actualizado desde tu posición' : state.myPos ? 'No estás sobre la ruta: se usa el origen' : 'Sin GPS: se usa el origen');
+    filterStations();
+    fitWindow();
+    if ($('#showfood').checked) loadFood();
+  }
+});
+
+/** Aplica el tramo (próximos 100 km o toda la ruta) a las gasolineras. */
+function filterStations() {
+  state.routeStations = state.scope === 'window' ? state.allRouteStations.filter(inWindow) : state.allRouteStations;
+  renderWindowBar();
+  drawWindow();
   renderStations();
   renderStats();
   renderList();
+}
+
+function applyRoute() {
+  const r = state.routes[state.routeIdx];
+  state.prepared = prepareRoute(r.line, 25);
+  if (state.myPos) placeOnRoute(state.myPos);
+  else { state.windowFrom = 0; state.onRoute = false; }
+  const maxM = +$('#maxdist').value * 1000;
+  const all = state.stationsData?.stations || [];
+  state.allRouteStations = itemsNearRoute(state.prepared, all, maxM);
+  state.food = [];
+  $('#sheet').hidden = false;
+  filterStations();
   updateGmaps();
   if ($('#showfood').checked) loadFood();
   else layers.food.clearLayers();
@@ -317,25 +449,27 @@ async function loadFood() {
   layers.food.clearLayers();
   $('#food-count').textContent = '…';
   try {
-    const raw = await findFood(state.prepared, state.routeStations);
+    // La búsqueda de comida se limita siempre a los próximos 100 km desde tu posición.
+    const from = state.windowFrom, to = state.windowFrom + WINDOW_M;
+    const radius = Math.min(+$('#maxdist').value * 1000, 2000);
+    const raw = await findFood(state.prepared, from, to, radius);
     if (req !== state.foodRequest) return;
-    const maxM = +$('#maxdist').value * 1000 + 800;
     const out = [];
     for (const p of raw) {
       const pr = projectOnRoute(state.prepared, [p.lat, p.lon]);
-      if (pr.distance > maxM) continue;
+      if (pr.distance > radius || pr.along < from - 1000 || pr.along > to) continue;
       let nearest = null, nd = Infinity;
-      for (const s of state.routeStations) {
+      for (const s of state.allRouteStations) {
         const d = haversine([p.lat, p.lon], [s.lat, s.lon]);
         if (d < nd) { nd = d; nearest = s; }
       }
       const nearGlp = nd <= 1000 ? nearest : null;
       out.push({ ...p, distance: pr.distance, along: pr.along, nearGlp, glpDist: nd, score: foodScore(p, !!nearGlp) });
     }
-    // Recomendados: los mejor puntuados de cada tramo de ~50 km, para repartirlos por el viaje.
+    // Recomendados: los mejor puntuados de cada tramo de ~25 km, para repartirlos por el camino.
     const buckets = new Map();
     for (const p of out) {
-      const k = Math.floor(p.along / 50000);
+      const k = Math.floor(p.along / 25000);
       if (!buckets.has(k)) buckets.set(k, []);
       buckets.get(k).push(p);
     }
@@ -396,13 +530,11 @@ function foodPopup(p) {
 // ---------- Lista y resumen ----------
 
 function renderStats() {
-  const r = state.routes[state.routeIdx];
   const st = state.routeStations;
   const cheapest = st.length ? st.reduce((a, b) => (b.price < a.price ? b : a)) : null;
   const avg = st.length ? st.reduce((a, b) => a + b.price, 0) / st.length : 0;
   $('#stats').innerHTML = `
-    <div><b>${fmtDur(r.duration)}</b><span>${fmtKm(r.distance)}</span></div>
-    <div><b>${st.length}</b><span>con GLP</span></div>
+    <div><b>${st.length}</b><span>con GLP${state.scope === 'window' ? ' (100 km)' : ''}</span></div>
     <div><b>${cheapest ? fmtPrice(cheapest.price) : '—'}</b><span>más barata${cheapest ? ` (km ${Math.round(cheapest.along / 1000)})` : ''}</span></div>
     <div><b>${st.length ? fmtPrice(avg) : '—'}</b><span>media</span></div>`;
   $('#glp-count').textContent = st.length;
@@ -426,7 +558,7 @@ function renderList() {
             <button class="stop-btn" data-stop="${id}" aria-label="Parar aquí">${state.stops.has(id) ? '✓' : '+'}</button>
           </li>`;
         }).join('')
-      : `<li class="empty">No hay gasolineras con GLP a menos de ${$('#maxdist').value} km de esta ruta. Prueba a ampliar la distancia.</li>`;
+      : `<li class="empty">No hay gasolineras con GLP a menos de ${$('#maxdist').value} km de ${state.scope === 'window' ? 'los próximos 100 km de ruta' : 'esta ruta'}. Prueba a ampliar la distancia${state.scope === 'window' ? ' o mira «Toda la ruta»' : ''}.</li>`;
   } else {
     const items = [...state.food];
     if (state.sort === 'price') items.sort((a, b) => b.score - a.score); // en comida, «precio» = mejor valorados
@@ -444,7 +576,7 @@ function renderList() {
               <button class="stop-btn" data-stop="${id}" aria-label="Parar aquí">${state.stops.has(id) ? '✓' : '+'}</button>
             </li>`;
           }).join('')
-        : `<li class="empty">${$('#food-count').textContent === '…' ? 'Buscando sitios para comer…' : 'No se encontraron sitios para comer cerca de la ruta.'}</li>`;
+        : `<li class="empty">${$('#food-count').textContent === '…' ? 'Buscando sitios para comer…' : 'No se encontraron sitios para comer en los próximos 100 km.'}</li>`;
   }
   $('#sort').textContent = state.sort === 'route' ? 'Orden: ruta' : state.tab === 'glp' ? 'Orden: precio' : 'Orden: valoración';
 }

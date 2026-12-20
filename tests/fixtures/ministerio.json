@@ -1,0 +1,10 @@
+{
+  "Fecha": "20/12/2026 17:30:12",
+  "ListaEESSPrecio": [
+    {"C.P.":"28001","Dirección":"CALLE MAYOR, 1","Horario":"L-D: 24H","Latitud":"40,416775","Localidad":"MADRID","Longitud (WGS84)":"-3,703790","Municipio":"Madrid","Precio Gasolina 95 E5":"1,559","Precio Gases licuados del petróleo":"0,899","Provincia":"MADRID","Rótulo":"REPSOL","IDEESS":"1001"},
+    {"C.P.":"16001","Dirección":"AUTOVIA A-3 KM 150","Horario":"L-D: 07:00-23:00","Latitud":"39,900000","Localidad":"MOTILLA","Longitud (WGS84)":"-2,100000","Municipio":"Motilla","Precio Gasolina 95 E5":"1,539","Precio Gases licuados del petróleo":"0,859","Provincia":"CUENCA","Rótulo":"CEPSA","IDEESS":"1002"},
+    {"C.P.":"46001","Dirección":"AV DEL PUERTO 3","Horario":"L-D: 24H","Latitud":"39,469700","Localidad":"VALENCIA","Longitud (WGS84)":"-0,376300","Municipio":"Valencia","Precio Gasolina 95 E5":"1,499","Precio Gases licuados del petróleo":"","Provincia":"VALENCIA","Rótulo":"BP","IDEESS":"1003"},
+    {"C.P.":"08001","Dirección":"RAMBLA 4","Horario":"L-D: 24H","Latitud":"41,385000","Localidad":"BARCELONA","Longitud (WGS84)":"2,173000","Municipio":"Barcelona","Precio Gases licuados del petróleo":"0,929","Provincia":"BARCELONA","Rótulo":"GALP","IDEESS":"1004"}
+  ],
+  "Nota": "", "ResultadoConsulta": "OK"
+}

@@ -1,8 +1,8 @@
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Esperas entre rondas (ms): unos 7 minutos en total. Los servicios del Ministerio
-// devuelven 503 de forma intermitente y suelen responder al repetir la petición.
-export const RETRY_DELAYS = [10, 20, 40, 60, 120, 180].map((s) => s * 1000);
+// Esperas entre rondas (ms). Son pocas y cortas: si el Ministerio rechaza a este servidor,
+// insistir no ayuda y la acción de GitHub pasa el relevo a otro.
+export const RETRY_DELAYS = [10, 30].map((s) => s * 1000);
 
 /**
  * Prueba las fuentes en orden y, si fallan todas, repite la ronda tras cada espera.
